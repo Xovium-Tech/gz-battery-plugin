@@ -48,9 +48,74 @@ void Electrical()
   Near(ion.State().chargeAh, 2 - 5.0 / 3600.0);
 }
 
+void Protection()
+{
+  Pack pack;
+  pack.resistanceOhm = 0.1;
+  pack.cutoffCellV = 3.8;
+  pack.cutoffDelayS = 0.5;
+  Battery battery(pack);
+  battery.Step(300, 0.3);
+  battery.Step(5, 0.1);
+  battery.Step(300, 0.3);
+  Check(battery.State().cutoff == Cutoff::None, "Transient sag latched undervoltage");
+  battery.Step(300, 0.2);
+  Check(battery.State().cutoff == Cutoff::Undervoltage, "Missed sustained sag");
+  const auto charge = battery.State().chargeAh;
+  Check(charge > 4.9, "Undervoltage erased residual charge");
+  battery.Step(0, 1000);
+  Near(battery.State().chargeAh, charge);
+  Near(battery.State().voltageV, 0);
+  Near(battery.State().currentA, 0);
+  battery.Reset();
+  Near(battery.Soc(), 1);
+  battery.Step(800, 0.001);
+  Check(battery.State().cutoff == Cutoff::Overload, "Impossible load was accepted");
+  battery.Reset();
+  battery.Step(50, 100000);
+  Check(battery.State().cutoff == Cutoff::Empty, "Missed depletion");
+  Near(battery.Soc(), 0);
+  pack.initialSoc = 0;
+  Check(Battery(pack).State().cutoff == Cutoff::Empty, "Empty pack started connected");
+}
+
+double Endurance(Pack pack, double watts, double dt)
+{
+  Battery battery(pack);
+  double time = 0;
+  while (battery.State().cutoff == Cutoff::None && time < 10000)
+  {
+    battery.Step(watts, dt);
+    time += dt;
+  }
+  Check(time < 10000, "Battery never ran out");
+  return time;
+}
+
+void FlightLoads()
+{
+  Pack pack;
+  pack.cutoffDelayS = 0;  // Compare capacity without a fixed protection delay.
+  const double baseline = Endurance(pack, 320, 0.01);
+  Check(std::abs(Endurance(pack, 320, 0.1) - baseline) < 0.2,
+        "Integration depends too strongly on step size");
+  const auto higherLoad = Endurance(pack, 500, 0.01);
+  Check(higherLoad < 0.65 * baseline, "Higher power did not reduce endurance");
+  pack.capacityMah = 10000;
+  const auto larger = Endurance(pack, 320, 0.01);
+  Check(std::abs(larger - baseline * 2) < 0.05, "Capacity scaling failed");
+  pack.capacityMah = 5000;
+  pack.cells = 6;
+  Check(Endurance(pack, 320, 0.01) > 1.45 * baseline, "Series cell count ignored");
+  std::cout << "4S at 320 W, 5 Ah = " << baseline << " s, 10 Ah = " << larger
+            << " s. 5 Ah at 500 W = " << higherLoad << " s.\n";
+}
+
 }  // namespace
 
 int main()
 {
   Electrical();
+  Protection();
+  FlightLoads();
 }
