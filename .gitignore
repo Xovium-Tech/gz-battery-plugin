@@ -1,0 +1,11 @@
+/build*/
+/dist/
+/.cache/
+/.vscode/
+/.idea/
+*.so
+*.zip
+*.log
+__pycache__/
+/.venv/
+/flight.csv
