@@ -111,6 +111,33 @@ void FlightLoads()
             << " s. 5 Ah at 500 W = " << higherLoad << " s.\n";
 }
 
+void InvalidSettings()
+{
+  const auto reject = [](const Pack &config)
+  {
+    try { Battery candidate(config); }
+    catch (const std::invalid_argument &) { return; }
+    throw std::runtime_error("Invalid pack accepted");
+  };
+  Pack pack;
+  pack.cells = 0;
+  reject(pack);
+  pack = {};
+  pack.initialSoc = 1.1;
+  reject(pack);
+  pack = {};
+  pack.capacityMah = 0;
+  reject(pack);
+  pack = {};
+  pack.resistanceOhm = -1;
+  reject(pack);
+  pack = {};
+  pack.cutoffDelayS = std::numeric_limits<double>::quiet_NaN();
+  reject(pack);
+  pack = {};
+  pack.cutoffCellV = 4.2;
+  reject(pack);
+}
 }  // namespace
 
 int main()
@@ -118,4 +145,5 @@ int main()
   Electrical();
   Protection();
   FlightLoads();
+  InvalidSettings();
 }
