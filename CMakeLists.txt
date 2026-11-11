@@ -23,6 +23,28 @@ add_library(battery_core STATIC src/Battery.cc)
 set_target_properties(battery_core PROPERTIES POSITION_INDEPENDENT_CODE ON)
 target_include_directories(battery_core PUBLIC include)
 
+add_library(gazebo_api INTERFACE)
+if(GZ_DISTRO STREQUAL harmonic)
+  find_package(gz-sim8 8 REQUIRED)
+  find_package(gz-plugin2 2 REQUIRED COMPONENTS register)
+  find_package(gz-transport13 13 REQUIRED)
+  find_package(gz-msgs10 10 REQUIRED)
+  target_link_libraries(gazebo_api INTERFACE gz-sim8::gz-sim8 gz-plugin2::register
+    gz-transport13::gz-transport13 gz-msgs10::gz-msgs10)
+else()
+  find_package(gz-sim 10 REQUIRED)
+  find_package(gz-plugin 4 REQUIRED COMPONENTS register)
+  find_package(gz-transport 15 REQUIRED)
+  find_package(gz-msgs 12 REQUIRED)
+  target_link_libraries(gazebo_api INTERFACE gz-sim::gz-sim gz-plugin::register
+    gz-transport::gz-transport gz-msgs::gz-msgs)
+endif()
+
+add_library(DroneBatterySystem SHARED src/DroneBatterySystem.cc)
+target_link_libraries(DroneBatterySystem PRIVATE battery_core gazebo_api)
+install(TARGETS DroneBatterySystem LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR})
+install(FILES LICENSE DESTINATION ${CMAKE_INSTALL_DATADIR}/${PROJECT_NAME})
+
 # GitHub source downloads omit tests, examples and CI.
 set(tests_available OFF)
 if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/CMakeLists.txt")
