@@ -1,0 +1,41 @@
+<?xml version="1.0"?>
+<!-- Set GZ_SIM_RESOURCE_PATH to a directory containing x500 and x500_base. -->
+<sdf version="1.9">
+  <world name="x500_battery">
+    <physics name="1ms" type="ignored">
+      <max_step_size>0.001</max_step_size>
+      <real_time_factor>1</real_time_factor>
+    </physics>
+    <plugin filename="gz-sim-physics-system" name="gz::sim::systems::Physics"/>
+    <plugin filename="gz-sim-scene-broadcaster-system" name="gz::sim::systems::SceneBroadcaster"/>
+    <plugin filename="gz-sim-user-commands-system" name="gz::sim::systems::UserCommands"/>
+    <light name="sun" type="directional">
+      <direction>-0.4 0.2 -1</direction>
+      <diffuse>0.9 0.9 0.9 1</diffuse>
+    </light>
+    <model name="ground">
+      <static>true</static>
+      <link name="surface">
+        <collision name="floor">
+          <geometry><plane><normal>0 0 1</normal><size>50 50</size></plane></geometry>
+        </collision>
+        <visual name="floor">
+          <geometry><plane><normal>0 0 1</normal><size>50 50</size></plane></geometry>
+        </visual>
+      </link>
+    </model>
+    <include>
+      <uri>model://x500</uri>
+      <name>x500</name>
+      <pose>0 0 0.24 0 0 0</pose>
+      <plugin filename="libDroneBatterySystem.so" name="xovium::DroneBatterySystem">
+        <cells>4</cells>
+        <capacity_mah>5000</capacity_mah>
+        <initial_soc>0.005</initial_soc>
+        <resistance_ohm>0.012</resistance_ohm>
+        <motor_reference_voltage_v>14.8</motor_reference_voltage_v>
+        <avionics_w>0</avionics_w>
+      </plugin>
+    </include>
+  </world>
+</sdf>
