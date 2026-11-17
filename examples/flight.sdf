@@ -1,0 +1,176 @@
+<?xml version="1.0"?>
+<!-- A 2 kg quad with 0.5% charge remaining. Send 770 rad/s to all four motors. -->
+<sdf version="1.9">
+  <world name="battery_flight">
+    <physics name="1ms" type="ignored">
+      <max_step_size>0.001</max_step_size>
+      <real_time_factor>1</real_time_factor>
+    </physics>
+    <plugin filename="gz-sim-physics-system" name="gz::sim::systems::Physics"/>
+    <plugin filename="gz-sim-scene-broadcaster-system" name="gz::sim::systems::SceneBroadcaster"/>
+    <plugin filename="gz-sim-user-commands-system" name="gz::sim::systems::UserCommands"/>
+    <light name="sun" type="directional">
+      <pose>0 0 8 0 0 0</pose>
+      <direction>-0.4 0.2 -1</direction>
+      <diffuse>0.9 0.9 0.9 1</diffuse>
+      <cast_shadows>true</cast_shadows>
+    </light>
+    <model name="ground">
+      <static>true</static>
+      <link name="surface">
+        <collision name="floor">
+          <geometry><plane><normal>0 0 1</normal><size>50 50</size></plane></geometry>
+        </collision>
+        <visual name="floor">
+          <geometry><plane><normal>0 0 1</normal><size>50 50</size></plane></geometry>
+          <material><ambient>0.38 0.42 0.47 1</ambient></material>
+        </visual>
+      </link>
+    </model>
+    <model name="quad">
+      <pose>0 0 0.06 0 0 0</pose>
+      <link name="base_link">
+        <inertial>
+          <mass>1.96</mass>
+          <inertia><ixx>0.022</ixx><iyy>0.022</iyy><izz>0.04</izz></inertia>
+        </inertial>
+        <collision name="body">
+          <geometry><box><size>0.25 0.18 0.12</size></box></geometry>
+        </collision>
+        <visual name="body">
+          <geometry><box><size>0.25 0.18 0.12</size></box></geometry>
+          <material><ambient>0.02 0.2 0.5 1</ambient><diffuse>0.03 0.45 0.95 1</diffuse></material>
+        </visual>
+        <visual name="arm_a">
+          <pose>0 0 0.02 0 0 0.785398</pose>
+          <geometry><box><size>0.52 0.025 0.025</size></box></geometry>
+        </visual>
+        <visual name="arm_b">
+          <pose>0 0 0.02 0 0 -0.785398</pose>
+          <geometry><box><size>0.52 0.025 0.025</size></box></geometry>
+        </visual>
+      </link>
+      <link name="rotor_0">
+        <pose>0.18 0.18 0.05 0 0 0</pose>
+        <inertial>
+          <mass>0.01</mass>
+          <inertia><ixx>0.00004</ixx><iyy>0.00004</iyy><izz>0.00008</izz></inertia>
+        </inertial>
+        <visual name="blade">
+          <geometry><box><size>0.28 0.022 0.009</size></box></geometry>
+          <material><ambient>1 0.3 0.05 1</ambient><diffuse>1 0.3 0.05 1</diffuse></material>
+        </visual>
+      </link>
+      <joint name="rotor_0_joint" type="revolute">
+        <parent>base_link</parent><child>rotor_0</child>
+        <axis><xyz>0 0 1</xyz></axis>
+      </joint>
+      <link name="rotor_1">
+        <pose>-0.18 -0.18 0.05 0 0 0</pose>
+        <inertial>
+          <mass>0.01</mass>
+          <inertia><ixx>0.00004</ixx><iyy>0.00004</iyy><izz>0.00008</izz></inertia>
+        </inertial>
+        <visual name="blade">
+          <geometry><box><size>0.28 0.022 0.009</size></box></geometry>
+          <material><ambient>0.1 0.12 0.15 1</ambient><diffuse>0.1 0.12 0.15 1</diffuse></material>
+        </visual>
+      </link>
+      <joint name="rotor_1_joint" type="revolute">
+        <parent>base_link</parent><child>rotor_1</child>
+        <axis><xyz>0 0 1</xyz></axis>
+      </joint>
+      <link name="rotor_2">
+        <pose>0.18 -0.18 0.05 0 0 0</pose>
+        <inertial>
+          <mass>0.01</mass>
+          <inertia><ixx>0.00004</ixx><iyy>0.00004</iyy><izz>0.00008</izz></inertia>
+        </inertial>
+        <visual name="blade">
+          <geometry><box><size>0.28 0.022 0.009</size></box></geometry>
+          <material><ambient>1 0.3 0.05 1</ambient><diffuse>1 0.3 0.05 1</diffuse></material>
+        </visual>
+      </link>
+      <joint name="rotor_2_joint" type="revolute">
+        <parent>base_link</parent><child>rotor_2</child>
+        <axis><xyz>0 0 1</xyz></axis>
+      </joint>
+      <link name="rotor_3">
+        <pose>-0.18 0.18 0.05 0 0 0</pose>
+        <inertial>
+          <mass>0.01</mass>
+          <inertia><ixx>0.00004</ixx><iyy>0.00004</iyy><izz>0.00008</izz></inertia>
+        </inertial>
+        <visual name="blade">
+          <geometry><box><size>0.28 0.022 0.009</size></box></geometry>
+          <material><ambient>0.1 0.12 0.15 1</ambient><diffuse>0.1 0.12 0.15 1</diffuse></material>
+        </visual>
+      </link>
+      <joint name="rotor_3_joint" type="revolute">
+        <parent>base_link</parent><child>rotor_3</child>
+        <axis><xyz>0 0 1</xyz></axis>
+      </joint>
+      <!-- No change to the controller topic or the motor systems is needed. -->
+      <plugin filename="libDroneBatterySystem.so" name="xovium::DroneBatterySystem">
+        <chemistry>lipo</chemistry>
+        <cells>4</cells>
+        <capacity_mah>5000</capacity_mah>
+        <initial_soc>0.005</initial_soc>
+        <resistance_ohm>0.012</resistance_ohm>
+        <avionics_w>0</avionics_w>
+      </plugin>
+      <plugin filename="gz-sim-multicopter-motor-model-system" name="gz::sim::systems::MulticopterMotorModel">
+        <robotNamespace>quad</robotNamespace>
+        <jointName>rotor_0_joint</jointName>
+        <linkName>rotor_0</linkName>
+        <turningDirection>ccw</turningDirection>
+        <actuator_number>0</actuator_number>
+        <motorType>velocity</motorType>
+        <motorConstant>8.54858e-6</motorConstant>
+        <momentConstant>0.016</momentConstant>
+        <maxRotVelocity>1000</maxRotVelocity>
+        <rotorVelocitySlowdownSim>10</rotorVelocitySlowdownSim>
+        <commandSubTopic>command/motor_speed</commandSubTopic>
+      </plugin>
+      <plugin filename="gz-sim-multicopter-motor-model-system" name="gz::sim::systems::MulticopterMotorModel">
+        <robotNamespace>quad</robotNamespace>
+        <jointName>rotor_1_joint</jointName>
+        <linkName>rotor_1</linkName>
+        <turningDirection>ccw</turningDirection>
+        <actuator_number>1</actuator_number>
+        <motorType>velocity</motorType>
+        <motorConstant>8.54858e-6</motorConstant>
+        <momentConstant>0.016</momentConstant>
+        <maxRotVelocity>1000</maxRotVelocity>
+        <rotorVelocitySlowdownSim>10</rotorVelocitySlowdownSim>
+        <commandSubTopic>command/motor_speed</commandSubTopic>
+      </plugin>
+      <plugin filename="gz-sim-multicopter-motor-model-system" name="gz::sim::systems::MulticopterMotorModel">
+        <robotNamespace>quad</robotNamespace>
+        <jointName>rotor_2_joint</jointName>
+        <linkName>rotor_2</linkName>
+        <turningDirection>cw</turningDirection>
+        <actuator_number>2</actuator_number>
+        <motorType>velocity</motorType>
+        <motorConstant>8.54858e-6</motorConstant>
+        <momentConstant>0.016</momentConstant>
+        <maxRotVelocity>1000</maxRotVelocity>
+        <rotorVelocitySlowdownSim>10</rotorVelocitySlowdownSim>
+        <commandSubTopic>command/motor_speed</commandSubTopic>
+      </plugin>
+      <plugin filename="gz-sim-multicopter-motor-model-system" name="gz::sim::systems::MulticopterMotorModel">
+        <robotNamespace>quad</robotNamespace>
+        <jointName>rotor_3_joint</jointName>
+        <linkName>rotor_3</linkName>
+        <turningDirection>cw</turningDirection>
+        <actuator_number>3</actuator_number>
+        <motorType>velocity</motorType>
+        <motorConstant>8.54858e-6</motorConstant>
+        <momentConstant>0.016</momentConstant>
+        <maxRotVelocity>1000</maxRotVelocity>
+        <rotorVelocitySlowdownSim>10</rotorVelocitySlowdownSim>
+        <commandSubTopic>command/motor_speed</commandSubTopic>
+      </plugin>
+    </model>
+  </world>
+</sdf>
