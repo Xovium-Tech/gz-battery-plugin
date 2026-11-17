@@ -34,3 +34,14 @@ class BridgeTest(unittest.TestCase):
         self.assertEqual(message.current_battery, 1234)
         self.assertEqual(message.current_consumed, 1900)
         self.assertEqual(message.battery_remaining, 62)
+
+    def test_open_circuit(self):
+        message = self.decode(sample(cutoff="undervoltage"))
+        self.assertEqual(message.battery_remaining, 0)
+        self.assertEqual(message.current_battery, 0)
+        self.assertEqual(message.voltages[:4], [0] * 4)
+        self.assertEqual(message.current_consumed, 1900)
+
+    def test_reject_unsupported_pack(self):
+        with self.assertRaises(ValueError):
+            self.decode(sample(cells=12))
