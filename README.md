@@ -70,6 +70,59 @@ to `GZ_SIM_SYSTEM_PLUGIN_PATH`. If both Gazebo message versions share the
 Ubuntu descriptor directory, it selects only the matching descriptors for that
 shell. It leaves the system installation unchanged.
 
+## 3. Add a pack to a drone
+
+Paste the following block inside the `<model>` that declares the motor
+plugins, alongside those plugins. You can also add it inside the world’s
+`<include>` for an existing model such as `model://x500`. Keep the motor
+topics and controller unchanged.
+
+```xml
+<plugin filename="libDroneBatterySystem.so" name="xovium::DroneBatterySystem">
+  <chemistry>lipo</chemistry>
+  <cells>4</cells>
+  <capacity_mah>5000</capacity_mah>
+  <initial_soc>1.0</initial_soc>
+  <resistance_ohm>0.020</resistance_ohm>
+  <cutoff_cell_v>3.2</cutoff_cell_v>
+  <cutoff_delay_s>0.5</cutoff_delay_s>
+  <avionics_w>5</avionics_w>
+  <motor_efficiency>0.80</motor_efficiency>
+  <motor_reference_voltage_v>14.8</motor_reference_voltage_v>
+</plugin>
+```
+
+Start the world as usual. On a PC with both releases installed, select
+`gz sim --force-version 8` for Harmonic or `gz sim --force-version 10` for
+Jetty. Use `-v 3` to check the detected motor count and cutoff reason.
+
+### Quick flight from a checkout
+
+The [flight world](https://github.com/Xovium-Tech/gz-battery-plugin/blob/main/examples/flight.sdf)
+contains a 2 kg quad and needs no external models. For Harmonic, run the three
+commands in separate terminals after sourcing `build-harmonic/setup.bash`.
+
+```bash
+# Terminal 1. Add -s for a headless flight.
+gz sim --force-version 8 -r -v 3 examples/flight.sdf
+
+# Terminal 2. Watch the pack.
+gz topic --force-version 13 -e -t /model/quad/battery/main/state
+
+# Terminal 3. Request 770 rad/s from all four motors.
+gz topic --force-version 13 -t /quad/command/motor_speed -m gz.msgs.Actuators -p 'velocity: [770, 770, 770, 770]'
+```
+
+For Jetty, source `build-jetty/setup.bash` and use `--force-version 10` for
+`gz sim` and `--force-version 15` for `gz topic`. The quad climbs and falls
+after about 3.8 seconds of motor operation. Reset the world for a fresh pack.
+
+The [X500 world](https://github.com/Xovium-Tech/gz-battery-plugin/blob/main/examples/x500.sdf)
+uses an existing `x500` and `x500_base` from your `GZ_SIM_RESOURCE_PATH`.
+Use `examples/x500.sdf`, replace `quad` with `x500` in both topics and request
+`[780, 780, 780, 780]`. Both demo worlds disable the avionics load so the
+pack lasts while you prepare the commands.
+
 ## License
 
 [BSD 3-Clause](https://github.com/Xovium-Tech/gz-battery-plugin/blob/main/LICENSE),
