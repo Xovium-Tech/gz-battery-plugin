@@ -43,7 +43,7 @@ endif()
 add_library(DroneBatterySystem SHARED src/DroneBatterySystem.cc)
 target_link_libraries(DroneBatterySystem PRIVATE battery_core gazebo_api)
 install(TARGETS DroneBatterySystem LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR})
-install(FILES LICENSE DESTINATION ${CMAKE_INSTALL_DATADIR}/${PROJECT_NAME})
+install(FILES LICENSE README.md DESTINATION ${CMAKE_INSTALL_DATADIR}/${PROJECT_NAME})
 
 # GitHub source downloads omit tests, examples and CI.
 set(tests_available OFF)
