@@ -231,6 +231,39 @@ cell voltages for packs up to 10S and reports zero usable charge after a
 trip. PX4 may initiate a failsafe before cutoff according to its settings.
 Temperature is unknown and uses the MAVLink sentinel `32767`.
 
+## Tests
+
+From a repository checkout, run either or both targets.
+
+```bash
+BUILD_TESTING=ON ./build.sh harmonic
+BUILD_TESTING=ON ./build.sh jetty
+# Optional bridge tests, with pymavlink installed
+.venv/bin/python -m unittest discover -s tests -p 'test_*.py'
+```
+
+The tests cover electrical behavior, capacity and load scaling, voltage
+limiting, sustained sag, pause, independent packs, motor shutdown, descent
+and world reset. The two flight tests load the built library and DART physics
+on isolated Gazebo Transport partitions. To export the comparison data,
+source the matching setup file and run
+
+```bash
+BATTERY_TEST_CSV=flight.csv build-jetty/tests/flight_test examples/flight.sdf
+```
+
+## Limitations
+
+- The voltage curves and efficiency are generic estimates. Calibrate them
+  against measured voltage, current and RPM for your airframe. The model
+  omits temperature, cell imbalance, ageing, regeneration and charging.
+- Only stock velocity-controlled motor systems on the same model are detected.
+  The battery runs at priority 1, after the default motor systems. Keep that
+  order and avoid other systems writing the same rotor commands afterward.
+- Use one battery plugin per model. The plugin leaves the original aircraft
+  mass and inertia intact. Invalid settings or missing motors disable the
+  plugin and log an error.
+
 ## License
 
 [BSD 3-Clause](https://github.com/Xovium-Tech/gz-battery-plugin/blob/main/LICENSE),
