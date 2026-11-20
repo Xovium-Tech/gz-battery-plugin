@@ -123,6 +123,114 @@ Use `examples/x500.sdf`, replace `quad` with `x500` in both topics and request
 `[780, 780, 780, 780]`. Both demo worlds disable the avionics load so the
 pack lasts while you prepare the commands.
 
+## Configuration
+
+Each aircraft gets its own pack. All fields are optional. For a pack wired in
+parallel, enter the combined capacity and measured resistance of the complete
+pack. Count only cells in series for `cells`.
+
+| SDF field | Default | Meaning |
+| --- | --- | --- |
+| `chemistry` | `lipo` | Approximate resting voltage curve, `lipo` or `li_ion` |
+| `cells` | `4` | Series cells, integer from 1 to 255 |
+| `capacity_mah` | `5000` | Positive usable capacity in mAh |
+| `initial_soc` | `1` | Initial fraction from 0 to 1. Use `0.5` for half charge |
+| `resistance_ohm` | `0.020` | Total series resistance in Ω. Zero disables resistive sag |
+| `cutoff_cell_v` | `3.2` LiPo, `2.8` Li-ion | Loaded voltage threshold per cell. Zero disables this check |
+| `cutoff_delay_s` | `0.5` | Continuous time at or below threshold in simulation seconds |
+| `avionics_w` | `5` | Constant electronics and payload load, including when landed |
+| `motor_efficiency` | `0.80` | Combined motor and ESC efficiency, greater than 0 and at most 1 |
+| `motor_reference_voltage_v` | `0` | Voltage where the motor can reach `maxRotVelocity`. Zero disables speed limiting before cutoff |
+
+For example, to simulate a 6S 8 Ah Li-ion pack, set `chemistry` to `li_ion`,
+`cells` to `6` and `capacity_mah` to `8000`. Set the measured pack resistance
+and select the motor reference voltage for that propulsion system. Omit
+`cutoff_cell_v` to use the chemistry default. Adjust the aircraft’s mass and
+inertia in the SDF if the replacement battery is heavier.
+
+### How drain and cutoff work
+
+The plugin reads each motor’s `jointName`, `rotorVelocitySlowdownSim`,
+`motorConstant`, `momentConstant` and `maxRotVelocity` from the model SDF.
+It recovers physical angular speed from the measured joint velocity. Shaft
+power is torque times speed, so a change in RPM has a cubic effect on power.
+
+```text
+ω = |joint velocity| × rotorVelocitySlowdownSim
+P = avionics_w + Σ(motorConstant × momentConstant × ω³) / motor_efficiency
+V = open_circuit_voltage(charge) − I × resistance_ohm
+P = V × I
+charge_Ah = max(0, charge_Ah − I × dt_seconds / 3600)
+```
+
+The solver uses the high-voltage solution for the requested electrical power.
+A positive reference voltage caps each motor’s speed at
+`maxRotVelocity × min(1, V / reference_voltage)`. Lower commands pass through.
+If the pack cannot supply the requested power, the plugin disconnects
+immediately. A sustained undervoltage also disconnects it. A brief recovery
+above the threshold clears the undervoltage timer.
+
+After cutoff the plugin holds the rotor velocity commands at zero on every
+step. Gravity, collisions and control surfaces continue to operate. The pack
+stays disconnected until a world reset or model reload. Paused time consumes
+no energy. A reset restores `initial_soc`.
+
+### Telemetry
+
+The plugin publishes at 10 Hz of simulation time and immediately on cutoff.
+For a model named `quad` the topics are
+
+| Topic | Message | Contents |
+| --- | --- | --- |
+| `/model/quad/battery/main/state` | `gz.msgs.BatteryState` | Voltage in V, negative discharge current in A, charge and capacity in Ah, `percentage` from 0 to 1 |
+| `/model/quad/battery/main/cutoff` | `gz.msgs.Boolean` | True while disconnected |
+
+The state header carries simulation time, `cells`, `chemistry` and `cutoff`
+(`none`, `empty`, `undervoltage` or `overload`). A disconnected pack reports
+zero output voltage and current. Remaining charge is preserved after a
+protection trip. Gazebo’s text output can omit zero-valued fields.
+
+## Optional PX4 SITL telemetry
+
+Propulsion cutoff works directly in Gazebo. To have PX4 use the same readings
+for its battery warnings, run the included localhost-only MAVLink bridge.
+It requires the matching Gazebo Python bindings and `pymavlink`. Use a
+dedicated SITL instance and a free local UDP port.
+
+```bash
+sudo apt install python3-venv
+# Harmonic
+sudo apt install python3-gz-transport13 python3-gz-msgs10
+# Jetty
+sudo apt install python3-gz-transport15 python3-gz-msgs12
+
+python3 -m venv --system-site-packages .venv
+.venv/bin/python -m pip install pymavlink
+```
+
+For PX4 builds that accept environment parameter overrides, set
+`PX4_PARAM_SIM_BAT_ENABLE=0` before launching SITL with the modified model.
+This prevents PX4’s own battery simulator from publishing a second reading.
+Restore `SIM_BAT_ENABLE=1` when returning to the built-in simulator.
+
+In the PX4 shell, start a dedicated local MAVLink connection.
+
+```text
+mavlink start -u 14660 -o 14661 -t 127.0.0.1 -r 50000 -m onboard
+```
+
+In a terminal with the matching Gazebo environment and transport partition,
+run the bridge. Use the actual spawned model name and PX4 `MAV_SYS_ID`.
+
+```bash
+.venv/bin/python scripts/px4_battery.py --distro harmonic --model x500_0 --port 14660 --system-id 1
+```
+
+Check `listener battery_status` in the PX4 shell. The bridge sends equal
+cell voltages for packs up to 10S and reports zero usable charge after a
+trip. PX4 may initiate a failsafe before cutoff according to its settings.
+Temperature is unknown and uses the MAVLink sentinel `32767`.
+
 ## License
 
 [BSD 3-Clause](https://github.com/Xovium-Tech/gz-battery-plugin/blob/main/LICENSE),
