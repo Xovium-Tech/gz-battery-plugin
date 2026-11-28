@@ -8,6 +8,12 @@ rotor speeds, estimates power draw and tracks the charge and loaded voltage of
 each aircraft’s pack. An empty pack, sustained low voltage or excessive power
 demand cuts propulsion even if the controller keeps requesting thrust.
 
+[![Watch the measured flight traces for two battery capacities](https://github.com/Xovium-Tech/gz-battery-plugin/blob/main/docs/preview.gif?raw=true)](https://github.com/Xovium-Tech/gz-battery-plugin/blob/main/docs/flight.mp4)
+
+The flight test starts two identical quads at **0.5% charge** to show cutoff
+in seconds. The 5 Ah pack stopped the motors at 3.76 s and the 10 Ah pack at
+7.50 s. Both quads descended under gravity. These are simulated results.
+
 ## Supported Gazebo versions
 
 | Target | Simulator | Local test environment |
