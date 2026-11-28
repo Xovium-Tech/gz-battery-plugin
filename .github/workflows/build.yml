@@ -1,0 +1,59 @@
+name: Build and test
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  gazebo:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        distro: [harmonic, jetty]
+    env:
+      DISTRO: ${{ matrix.distro }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Gazebo and the DART physics engine
+        run: |
+          sudo curl -fsSL https://packages.osrfoundation.org/gazebo.gpg -o /usr/share/keyrings/gazebo-archive-keyring.gpg
+          echo 'deb [arch=amd64 signed-by=/usr/share/keyrings/gazebo-archive-keyring.gpg] https://packages.osrfoundation.org/gazebo/ubuntu-stable noble main' | sudo tee /etc/apt/sources.list.d/gazebo-stable.list
+          sudo apt-get update
+          sudo apt-get install -y cmake g++ unzip
+          if [ "$DISTRO" = harmonic ]; then
+            sudo apt-get install -y gz-harmonic libgz-sim8-dev libgz-plugin2-dev libgz-transport13-dev libgz-msgs10-dev libgz-physics7-dartsim
+          else
+            sudo apt-get install -y gz-jetty libgz-sim10-dev libgz-plugin4-dev libgz-transport15-dev libgz-msgs12-dev libgz-physics9-dartsim
+          fi
+      - name: Build, test flight physics and check installation
+        run: |
+          BUILD_TESTING=ON ./build.sh "$DISTRO"
+          cmake --install "build-$DISTRO" --prefix "$RUNNER_TEMP/install"
+          test -f "$RUNNER_TEMP/install/lib/libDroneBatterySystem.so"
+      - name: Build extracted source ZIP
+        run: |
+          git archive --format=zip -o "$RUNNER_TEMP/source.zip" HEAD
+          unzip -q "$RUNNER_TEMP/source.zip" -d "$RUNNER_TEMP/source"
+          cd "$RUNNER_TEMP/source"
+          for entry in tests examples docs .github .gitignore .gitattributes; do
+            test ! -e "$entry"
+          done
+          ./build.sh "$DISTRO"
+          test -f "build-$DISTRO/libDroneBatterySystem.so"
+
+  bridge:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test optional PX4 message conversion
+        run: |
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/python" -m pip install pymavlink
+          "$RUNNER_TEMP/venv/bin/python" -m unittest discover -s tests -p 'test_*.py'
