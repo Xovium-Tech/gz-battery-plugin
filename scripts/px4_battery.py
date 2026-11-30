@@ -3,6 +3,7 @@
 """Forward one Gazebo pack to a local PX4 SITL instance over MAVLink."""
 
 import argparse
+import math
 import signal
 import sys
 import threading
@@ -19,15 +20,20 @@ def send_status(mav, state):
         "lipo": mavutil.mavlink.MAV_BATTERY_TYPE_LIPO,
         "li_ion": mavutil.mavlink.MAV_BATTERY_TYPE_LION,
     }
+    if not (math.isfinite(state.current) and state.current <= 0
+            and math.isfinite(state.capacity) and state.capacity > 0
+            and 0 <= state.charge <= state.capacity and 0 <= state.percentage <= 1
+            and 0 <= state.voltage <= 4.2 * cells):
+        raise ValueError("Invalid Gazebo battery reading")
     # PX4 uses remaining charge for warnings. After a protection trip the
     # connected load has no usable charge, even if the cells retain energy.
     remaining = 0 if fields["cutoff"] != "none" else round(100 * state.percentage)
     cell_mv = round(1000 * state.voltage / cells)
-    used_mah = round(1000 * (state.capacity - state.charge))
-    current_ca = round(-100 * state.current)
-    if not (0 <= remaining <= 100 and 0 <= cell_mv <= 4200
-            and 0 <= used_mah <= 2147483647 and 0 <= current_ca <= 32767):
-        raise ValueError("Battery reading outside MAVLink range")
+    # A large draw can exceed MAVLink's signed 16-bit current field. Mark
+    # just the unrepresentable measurement unknown and keep sending cutoffs.
+    used_ah = state.capacity - state.charge
+    used_mah = round(1000 * used_ah) if used_ah <= 2147483.647 else -1
+    current_ca = round(-100 * state.current) if -state.current <= 327.67 else -1
     mav.battery_status_send(
         id=0,
         battery_function=mavutil.mavlink.MAV_BATTERY_FUNCTION_PROPULSION,
