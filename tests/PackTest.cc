@@ -34,9 +34,14 @@ void Electrical()
   const double charge = battery.State().chargeAh;
   battery.Step(100, 0);
   battery.Step(100, -1);
+  battery.Step(100, std::numeric_limits<double>::infinity());
+  battery.Step(100, std::numeric_limits<double>::quiet_NaN());
   battery.Step(0, 100);
   Near(battery.State().chargeAh, charge);
   Check(battery.State().voltageV > 16.7, "Voltage did not recover after removing load");
+  battery.Step(std::numeric_limits<double>::quiet_NaN(), 1);
+  Check(battery.State().cutoff == Cutoff::Overload, "Invalid motor load was accepted");
+  Near(battery.State().chargeAh, charge);
   pack.resistanceOhm = 0;
   pack.cells = 6;
   pack.initialSoc = 0.4;
@@ -73,8 +78,13 @@ void Protection()
   Check(battery.State().cutoff == Cutoff::Overload, "Impossible load was accepted");
   battery.Reset();
   battery.Step(50, 100000);
-  Check(battery.State().cutoff == Cutoff::Empty, "Missed depletion");
-  Near(battery.Soc(), 0);
+  Check(battery.State().cutoff == Cutoff::Undervoltage && battery.Soc() > 0.4,
+        "Coarse step skipped the low voltage crossing");
+  pack.cutoffCellV = 0;
+  Battery unprotected(pack);
+  unprotected.Step(50, 100000);
+  Check(unprotected.State().cutoff == Cutoff::Empty, "Missed depletion");
+  Near(unprotected.Soc(), 0);
   pack.initialSoc = 0;
   Check(Battery(pack).State().cutoff == Cutoff::Empty, "Empty pack started connected");
 }
@@ -136,6 +146,30 @@ void InvalidSettings()
   reject(pack);
   pack = {};
   pack.cutoffCellV = 4.2;
+  reject(pack);
+  pack = {};
+  pack.cells = 256;
+  reject(pack);
+  pack = {};
+  pack.maxCurrentA = -1;
+  reject(pack);
+  pack = {};
+  pack.overcurrentDelayS = std::numeric_limits<double>::infinity();
+  reject(pack);
+  pack = {};
+  pack.ocvCurve = {{0, 3.3}};
+  reject(pack);
+  pack.ocvCurve = {{0.1, 3.3}, {1, 4.2}};
+  reject(pack);
+  pack.ocvCurve = {{0, 3.3}, {0.9, 4.2}};
+  reject(pack);
+  pack.ocvCurve = {{0, 3.3}, {0.5, 3.6}, {0.5, 3.7}, {1, 4.2}};
+  reject(pack);
+  pack.ocvCurve = {{0, 3.3}, {0.5, 3.9}, {1, 3.8}};
+  reject(pack);
+  pack.ocvCurve = {{0, 3.3}, {1, 4.3}};
+  reject(pack);
+  pack.ocvCurve = {{0, 3.3}, {1, std::numeric_limits<double>::quiet_NaN()}};
   reject(pack);
 }
 }  // namespace
