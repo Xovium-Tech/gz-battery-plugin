@@ -161,6 +161,16 @@ class Observer final : public sim::System, public sim::ISystemPostUpdate,
   private: std::ofstream trace;
 };
 
+std::string CutoffReason(const gz::msgs::BatteryState &state)
+{
+  for (const auto &field : state.header().data())
+  {
+    if (field.key() == "cutoff" && field.value_size() > 0)
+      return field.value(0);
+  }
+  throw std::runtime_error("Missing cutoff reason in battery state");
+}
+
 class Monitor
 {
   public: void Listen(gz::transport::Node &node, const std::string &model)
@@ -203,17 +213,28 @@ class Monitor
   private: gz::msgs::Boolean flag;
 };
 
-void RunFlight(const char *path, bool limits)
+void RunFlight(const char *path, const std::string &mode)
 {
   sim::ServerConfig config;
   auto world = World(path);
-  if (limits)
+  const bool calibrated = mode == "--calibrated";
+  if (mode == "--limits")
     Replace(world, "<cells>4</cells>", "<cells>4</cells>"
         "<motor_reference_voltage_v>20</motor_reference_voltage_v>"
         "<cutoff_cell_v>3.30</cutoff_cell_v><cutoff_delay_s>0.5</cutoff_delay_s>");
+  if (calibrated)
+  {
+    Replace(world, "<max_step_size>0.001", "<max_step_size>0.008");
+    Replace(world, "<initial_soc>0.005", "<initial_soc>0.5");
+    Replace(world, "<resistance_ohm>0.012</resistance_ohm>",
+        "<resistance_ohm>0</resistance_ohm>"
+        "<ocv_curve><point>0 3.20</point><point>0.25 3.55</point>"
+        "<point>0.75 3.85</point><point>1 4.10</point></ocv_curve>"
+        "<max_current_a>15</max_current_a><overcurrent_delay_s>0.23</overcurrent_delay_s>");
+  }
   Check(config.SetSdfString(world), "Failed to configure Gazebo world");
   sim::Server server(config);
-  auto observer = std::make_shared<Observer>(!limits);
+  auto observer = std::make_shared<Observer>(mode.empty());
   Check(server.AddSystem(observer).value_or(false), "Cannot observe physics");
   const auto run = [&](unsigned int steps)
   {
@@ -224,7 +245,7 @@ void RunFlight(const char *path, bool limits)
   small.Listen(node, "quad");
   large.Listen(node, "large");
   auto motors = node.Advertise<gz::msgs::Actuators>("/quad/command/motor_speed");
-  run(150);
+  run(calibrated ? 251 : 150);
   const auto deadline = std::chrono::steady_clock::now() + 5s;
   while (!motors.HasConnections() && std::chrono::steady_clock::now() < deadline)
     std::this_thread::sleep_for(10ms);
@@ -241,8 +262,29 @@ void RunFlight(const char *path, bool limits)
   const auto &a = observer->flights[0];
   const auto &b = observer->flights[1];
   const auto start = observer->time;
+  if (calibrated)
+  {
+    // At 8 ms per step, always waiting another 100 ms would drift to 104 ms.
+    // The sample due 2 s after the first must land on this exact iteration.
+    const auto idle = small.Read(start - 0.001, false);
+    Check(std::abs(idle.voltage() - 14.8) < 1e-6 && idle.charge() == 2.5,
+          "Custom curve did not interpolate the resting voltage at half charge");
+    drive(770);
+    run(16);
+    const auto loaded = small.Read(start + 0.1, false);
+    Check(a.slowest > 760 && -loaded.current() > 20, "Expected sustained overcurrent");
+    // The trip falls between periodic reports. Check before the next 100 ms tick.
+    run(21);
+    const auto trip = small.Read(start + 0.23, true);
+    Check(a.fastest < 1 && b.slowest > 760 && trip.voltage() == 0 &&
+          trip.current() == 0 && trip.charge() > 2.49 && trip.charge() < 2.5 &&
+          CutoffReason(trip) == "overcurrent",
+          "Expected an immediate overcurrent report and shutdown on the rated pack only");
+    std::cout << "PASS: calibrated curve, 10 Hz cadence and sustained overcurrent cutoff\n";
+    return;
+  }
   drive(770);
-  if (limits)
+  if (mode == "--limits")
   {
     run(300);
     auto state = small.Read(observer->time - 0.11, false);
@@ -253,7 +295,7 @@ void RunFlight(const char *path, bool limits)
     run(400);
     state = small.Read(observer->time - 0.11, true);
     Check(a.fastest < 1 && b.slowest > 760 && state.charge() > 0.02 &&
-          state.header().data_size() > 0 && state.header().data(0).value(0) == "undervoltage",
+          CutoffReason(state) == "undervoltage",
           "Expected sustained sag to disconnect only the first quad with charge left");
     std::cout << "PASS: voltage-dependent motor limit and undervoltage cutoff\n";
     return;
@@ -277,7 +319,7 @@ void RunFlight(const char *path, bool limits)
         "Only the smaller pack should have stopped its motors in flight");
   const auto empty = small.Read(observer->time - 0.11, true);
   Check(empty.voltage() == 0 && empty.current() == 0 && empty.charge() == 0 &&
-        empty.header().data_size() == 3 && empty.header().data(0).value(0) == "empty",
+        CutoffReason(empty) == "empty",
         "Missing empty-pack telemetry");
   const auto remaining = large.Read(observer->time - 0.11, false);
   Check(remaining.capacity() == 10 && remaining.charge() > 0.02,
@@ -389,14 +431,14 @@ int main(int argc, char **argv)
   try
   {
     const std::string mode = argc == 3 ? argv[2] : "";
-    Check(argc == 2 || mode == "--limits" || mode == "--hover",
-          "Expected a path to flight.sdf and optional --limits or --hover");
+    Check(argc == 2 || mode == "--limits" || mode == "--calibrated" || mode == "--hover",
+          "Expected a path to flight.sdf and optional --limits, --calibrated or --hover");
     const auto partition = "battery-flight-" + std::to_string(getpid());
     Check(setenv("GZ_PARTITION", partition.c_str(), 1) == 0, "Partition setup failed");
     if (mode == "--hover")
       RunHover(argv[1]);
     else
-      RunFlight(argv[1], mode == "--limits");
+      RunFlight(argv[1], mode);
     return 0;
   }
   catch (const std::exception &error)
