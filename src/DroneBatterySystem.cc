@@ -61,7 +61,8 @@ Settings ReadSettings(const sdf::Element &xml)
 {
   const std::set<std::string> known{
     "chemistry", "cells", "capacity_mah", "initial_soc", "resistance_ohm",
-    "cutoff_cell_v", "cutoff_delay_s", "avionics_w", "motor_efficiency",
+    "cutoff_cell_v", "cutoff_delay_s", "max_current_a", "overcurrent_delay_s",
+    "ocv_curve", "avionics_w", "motor_efficiency",
     "motor_reference_voltage_v", "gz:system_priority"};
   std::set<std::string> seen;
   for (auto tag = xml.GetFirstElement(); tag; tag = tag->GetNextElement())
@@ -90,6 +91,24 @@ Settings ReadSettings(const sdf::Element &xml)
   pack.resistanceOhm = Number(xml, "resistance_ohm", pack.resistanceOhm);
   pack.cutoffCellV = Number(xml, "cutoff_cell_v", pack.cutoffCellV);
   pack.cutoffDelayS = Number(xml, "cutoff_delay_s", pack.cutoffDelayS);
+  pack.maxCurrentA = Number(xml, "max_current_a", pack.maxCurrentA);
+  pack.overcurrentDelayS = Number(xml, "overcurrent_delay_s", pack.overcurrentDelayS);
+  if (const auto curve = xml.FindElement("ocv_curve"))
+  {
+    for (auto point = curve->GetFirstElement(); point; point = point->GetNextElement())
+    {
+      std::istringstream input(point->Get<std::string>());
+      input.imbue(std::locale::classic());
+      OcvPoint sample;
+      char extra;
+      if (point->GetName() != "point" || !(input >> sample.soc >> sample.cellV) ||
+          (input >> extra))
+        throw std::invalid_argument("Expected <point>soc cell_voltage_v</point> in <ocv_curve>");
+      pack.ocvCurve.push_back(sample);
+    }
+    if (pack.ocvCurve.empty())
+      throw std::invalid_argument("Empty <ocv_curve>");
+  }
   settings.avionicsW = Number(xml, "avionics_w", 5);
   settings.efficiency = Number(xml, "motor_efficiency", 0.80);
   settings.referenceV = Number(xml, "motor_reference_voltage_v", 0);
@@ -149,6 +168,7 @@ const char *Reason(Cutoff cutoff)
     case Cutoff::Empty: return "empty";
     case Cutoff::Undervoltage: return "undervoltage";
     case Cutoff::Overload: return "overload";
+    case Cutoff::Overcurrent: return "overcurrent";
     default: return "none";
   }
 }
@@ -200,7 +220,7 @@ class DroneBatterySystem final : public sim::System,
   {
     if (battery)
       battery->Reset();
-    lastPublish.reset();
+    nextPublish.reset();
   }
 
   public: void PreUpdate(const sim::UpdateInfo &info,
@@ -244,12 +264,19 @@ class DroneBatterySystem final : public sim::System,
       gzmsg << "[DroneBatterySystem] " << topic << " disconnected ("
             << Reason(reading.cutoff) << ") at "
             << std::chrono::duration<double>(info.simTime).count() << " s\n";
-    if (!lastPublish || previous != reading.cutoff ||
-        info.simTime - *lastPublish >= std::chrono::milliseconds(100))
+    // Keep the 10 Hz schedule anchored to the first sample, even when the
+    // step size does not divide 100 ms. Skip missed ticks on long steps.
+    constexpr auto period = std::chrono::milliseconds(100);
+    if (!nextPublish)
+      nextPublish = info.simTime;
+    if (info.simTime >= *nextPublish)
     {
+      const auto late = info.simTime - *nextPublish;
+      nextPublish = info.simTime + period - late % period;
       Publish(info.simTime);
-      lastPublish = info.simTime;
     }
+    else if (previous != reading.cutoff)
+      Publish(info.simTime);
   }
 
   private: void Publish(Duration time)
@@ -283,7 +310,7 @@ class DroneBatterySystem final : public sim::System,
   private: Settings settings{};
   private: std::optional<Battery> battery;
   private: std::vector<Rotor> rotors;
-  private: std::optional<Duration> lastPublish;
+  private: std::optional<Duration> nextPublish;
   private: std::string topic;
   private: gz::transport::Node node;
   private: gz::transport::Node::Publisher statePub;
