@@ -24,6 +24,7 @@
 #include <gz/sim/Server.hh>
 #include <gz/sim/ServerConfig.hh>
 #include <gz/sim/System.hh>
+#include <gz/sim/components/Actuators.hh>
 #include <gz/sim/components/JointVelocity.hh>
 #include <gz/sim/components/Model.hh>
 #include <gz/sim/components/Name.hh>
@@ -49,21 +50,31 @@ void Replace(std::string &text, const std::string &before, const std::string &af
   text.replace(pos, before.size(), after);
 }
 
-std::string World(const char *path)
+std::string World(const char *path, bool hover = false)
 {
   std::ifstream input(path);
   Check(input.good(), "Cannot read flight example");
   std::string world(std::istreambuf_iterator<char>{input}, {});
   Replace(world, "<real_time_factor>1", "<real_time_factor>0");
+  if (hover)
+  {
+    Replace(world, "<max_step_size>0.001", "<max_step_size>0.004");
+    Replace(world, "<initial_soc>0.005", "<initial_soc>1");
+    Replace(world, "<resistance_ohm>0.012", "<resistance_ohm>0.020");
+    Replace(world, "<avionics_w>0", "<avionics_w>5");
+    Replace(world, "<pose>0 0 0.06", "<pose>0 0 3");
+  }
   const auto start = world.find("<model name=\"quad\">");
   Check(start != std::string::npos, "Missing demo quad");
   const auto end = world.find("</model>", start) + 8;
   auto second = world.substr(start, end - start);
   Replace(second, "name=\"quad\"", "name=\"large\"");
-  Replace(second, "<pose>0 0 0.06", "<pose>3 0 0.06");
-  Replace(second, "<capacity_mah>5000", "<capacity_mah>10000");
-  // Both receive exactly the same speeds via the shared robotNamespace.
+  Replace(second, "<pose>0 0 ", "<pose>3 0 ");
+  if (!hover)
+    Replace(second, "<capacity_mah>5000", "<capacity_mah>10000");
   world.insert(end, second);
+  if (hover)
+    Replace(world, "<capacity_mah>5000", "<capacity_mah>2200");
   return world;
 }
 
@@ -72,7 +83,7 @@ struct Flight
   std::array<sim::Entity, 4> joints{};
   sim::Entity model{sim::kNullEntity};
   double altitude{0};
-  double peak{0};
+  bool spunUp{false};
   double fastest{0};
   double slowest{0};
   double stoppedAt{0};
@@ -84,8 +95,10 @@ struct Flight
 class Observer final : public sim::System, public sim::ISystemPostUpdate,
     public sim::ISystemReset
 {
-  public: Observer()
+  public: explicit Observer(bool exportTrace = false)
   {
+    if (!exportTrace)
+      return;
     if (const auto *path = std::getenv("BATTERY_TEST_CSV"))
     {
       trace.open(path);
@@ -121,7 +134,6 @@ class Observer final : public sim::System, public sim::ISystemPostUpdate,
       if (!pose)
         continue;
       f.altitude = pose->Data().Pos().Z();
-      f.peak = std::max(f.peak, f.altitude);
       f.fastest = 0;
       f.slowest = 1e6;
       for (auto joint : f.joints)
@@ -132,7 +144,8 @@ class Observer final : public sim::System, public sim::ISystemPostUpdate,
         f.fastest = std::max(f.fastest, speed);
         f.slowest = std::min(f.slowest, speed);
       }
-      if (!f.stoppedAt && f.fastest < 1 && f.altitude > 0.5)
+      f.spunUp = f.spunUp || f.slowest > 700;
+      if (f.spunUp && !f.stoppedAt && f.fastest < 1 && f.altitude > 0.5)
       {
         f.stoppedAt = time;
         f.stoppedHeight = f.altitude;
@@ -200,7 +213,7 @@ void RunFlight(const char *path, bool limits)
         "<cutoff_cell_v>3.30</cutoff_cell_v><cutoff_delay_s>0.5</cutoff_delay_s>");
   Check(config.SetSdfString(world), "Failed to configure Gazebo world");
   sim::Server server(config);
-  auto observer = std::make_shared<Observer>();
+  auto observer = std::make_shared<Observer>(!limits);
   Check(server.AddSystem(observer).value_or(false), "Cannot observe physics");
   const auto run = [&](unsigned int steps)
   {
@@ -296,17 +309,94 @@ void RunFlight(const char *path, bool limits)
         "World reset did not restore initial charge");
   std::cout << "PASS: load, pause, independent cutoff, descent, latch and reset\n";
 }
+// Also exercise controllers that write the Actuators component directly.
+// Both controllers keep trying to hold 3 m after their battery trips.
+class HoverController final : public sim::System, public sim::ISystemPreUpdate
+{
+  public: void PreUpdate(const sim::UpdateInfo &info, sim::EntityComponentManager &ecm) override
+  {
+    const double dt = std::chrono::duration<double>(info.dt).count();
+    if (info.paused || dt <= 0)
+      return;
+    for (std::size_t i = 0; i < models.size(); ++i)
+    {
+      auto &id = models[i];
+      if (!id)
+        id = ecm.EntityByComponents(components::Model{},
+            components::Name(i == 0 ? "quad" : "large"));
+      auto *pose = ecm.Component<components::Pose>(id);
+      if (!pose)
+        continue;
+      const auto z = pose->Data().Pos().Z();
+      const double verticalSpeed = (z - height[i]) / dt;
+      height[i] = z;
+      const double accel = std::clamp(2 * (3 - z) - 2.5 * verticalSpeed, -4.0, 4.0);
+      // F = m(g + a) = 4 k omega^2 for this 2 kg test quad.
+      const double omega = std::sqrt(2 * (9.81 + accel) / (4 * 8.54858e-6));
+      gz::msgs::Actuators cmd;
+      for (int motor = 0; motor < 4; ++motor)
+        cmd.add_velocity(omega);
+      auto *actuators = ecm.Component<components::Actuators>(id);
+      if (actuators)
+        actuators->Data() = cmd;
+      else
+        ecm.CreateComponent(id, components::Actuators(cmd));
+    }
+  }
+
+  private: std::array<double, 2> height{3, 3};
+  private: std::array<sim::Entity, 2> models{};
+};
+
+void RunHover(const char *path)
+{
+  sim::ServerConfig config;
+  Check(config.SetSdfString(World(path, true)), "Cannot create hover world");
+  sim::Server server(config);
+  auto observer = std::make_shared<Observer>();
+  Check(server.AddSystem(std::make_shared<HoverController>()).value_or(false),
+        "Cannot add hover controller");
+  Check(server.AddSystem(observer).value_or(false), "Cannot observe physics");
+  Monitor small, large;
+  gz::transport::Node node;
+  small.Listen(node, "quad");
+  large.Listen(node, "large");
+  const auto &a = observer->flights[0];
+  const auto &b = observer->flights[1];
+  for (int i = 0; i < 18; ++i)
+  {
+    Check(server.Run(true, 12500, false), "Hover run failed");
+    const auto one = small.Read(observer->time - 0.15, a.stoppedAt > 0);
+    const auto two = large.Read(observer->time - 0.15, b.stoppedAt > 0);
+    if (!b.stoppedAt)
+      Check(std::abs(b.altitude - 3) < 0.02 &&
+            std::abs(-two.voltage() * two.current() - 302) < 2,
+            "Large quad did not hold hover power and altitude");
+    if (!a.stoppedAt)
+      Check(std::abs(a.altitude - 3) < 0.02 && one.percentage() < two.percentage(),
+            "Smaller pack did not discharge faster in hover");
+  }
+  std::cout << "Full 4S packs, 2.2 Ah cutoff at " << a.stoppedAt
+            << " s, 5 Ah cutoff at " << b.stoppedAt << " s.\n";
+  Check(std::abs(a.stoppedAt - 392.6) < 2 && std::abs(b.stoppedAt - 891.6) < 2 &&
+        a.stoppedHeight > 2.9 && b.stoppedHeight > 2.9 &&
+        a.altitude < 0.15 && b.altitude < 0.15, "Full-pack hover or cutoff failed");
+}
 }  // namespace
 
 int main(int argc, char **argv)
 {
   try
   {
-    Check(argc == 2 || (argc == 3 && std::string(argv[2]) == "--limits"),
-          "Expected a path to flight.sdf and optional --limits");
+    const std::string mode = argc == 3 ? argv[2] : "";
+    Check(argc == 2 || mode == "--limits" || mode == "--hover",
+          "Expected a path to flight.sdf and optional --limits or --hover");
     const auto partition = "battery-flight-" + std::to_string(getpid());
     Check(setenv("GZ_PARTITION", partition.c_str(), 1) == 0, "Partition setup failed");
-    RunFlight(argv[1], argc == 3);
+    if (mode == "--hover")
+      RunHover(argv[1]);
+    else
+      RunFlight(argv[1], mode == "--limits");
     return 0;
   }
   catch (const std::exception &error)

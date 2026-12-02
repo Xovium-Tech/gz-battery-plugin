@@ -79,7 +79,7 @@ void Protection()
   Check(Battery(pack).State().cutoff == Cutoff::Empty, "Empty pack started connected");
 }
 
-double Endurance(Pack pack, double watts, double dt)
+double Endurance(const Pack &pack, double watts, double dt)
 {
   Battery battery(pack);
   double time = 0;
