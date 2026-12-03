@@ -181,6 +181,21 @@ step. Gravity, collisions and control surfaces continue to operate. The pack
 stays disconnected until a world reset or model reload. Paused time consumes
 no energy. A reset restores `initial_soc`.
 
+### Full-charge hover comparison
+
+The hover test holds two 2 kg quads at 3 m, starting with full 4S LiPo packs.
+Each draws about 302 W including 5 W for avionics. Both packs use 20 mΩ total
+resistance and the same 3.2 V per-cell cutoff with a 0.5 s delay.
+
+| Capacity | Harmonic cutoff | Jetty cutoff |
+| --- | --- | --- |
+| 2,200 mAh | 392.6 s | 392.6 s |
+| 5,000 mAh | 891.6 s | 891.6 s |
+
+These are simulation times for the test airframe. The battery mass stays
+fixed to isolate the effect of capacity. Real pack resistance, weight and
+motor efficiency can all change endurance.
+
 ### Telemetry
 
 The plugin publishes at 10 Hz of simulation time and immediately on cutoff.
@@ -250,11 +265,13 @@ BUILD_TESTING=ON ./build.sh jetty
 
 The tests cover electrical behavior, capacity and load scaling, voltage
 limiting, sustained sag, pause, independent packs, motor shutdown, descent
-and world reset. The two flight tests load the built library and DART physics
-on isolated Gazebo Transport partitions. To export the comparison data,
-source the matching setup file and run
+and world reset. All three simulator tests load the built library and DART
+physics on isolated Gazebo Transport partitions. To repeat the full-charge
+hover and export the short flight comparison shown in the preview, run
 
 ```bash
+source build-jetty/setup.bash
+ctest --test-dir build-jetty -V -R '^hover$'
 BATTERY_TEST_CSV=flight.csv build-jetty/tests/flight_test examples/flight.sdf
 ```
 
