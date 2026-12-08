@@ -1,12 +1,13 @@
 # Gazebo Battery Plugin
 
 [![Build and test](https://github.com/Xovium-Tech/gz-battery-plugin/actions/workflows/build.yml/badge.svg?branch=main)](https://github.com/Xovium-Tech/gz-battery-plugin/actions/workflows/build.yml)
-[![Latest release](https://img.shields.io/badge/release-v0.1.0-blue)](https://github.com/Xovium-Tech/gz-battery-plugin/releases/latest)
+[![Latest release](https://img.shields.io/badge/release-v0.2.0-blue)](https://github.com/Xovium-Tech/gz-battery-plugin/releases/latest)
 
 Simulate a drone battery in **Gazebo Harmonic or Jetty**. The plugin measures
 rotor speeds, estimates power draw and tracks the charge and loaded voltage of
-each aircraft’s pack. An empty pack, sustained low voltage or excessive power
-demand cuts propulsion even if the controller keeps requesting thrust.
+each aircraft’s pack. You can supply a measured voltage curve and set a pack
+current limit. Depletion, sustained low voltage, overcurrent or an impossible
+power demand cuts propulsion even if the controller keeps requesting thrust.
 
 [![Watch the measured flight traces for two battery capacities](https://github.com/Xovium-Tech/gz-battery-plugin/blob/main/docs/preview.gif?raw=true)](https://github.com/Xovium-Tech/gz-battery-plugin/blob/main/docs/flight.mp4)
 
@@ -53,7 +54,7 @@ git clone --depth 1 git@github.com:Xovium-Tech/gz-battery-plugin.git
 cd gz-battery-plugin
 ```
 
-Alternatively, extract `gz-battery-plugin-v0.1.0.zip` from the
+Alternatively, extract `gz-battery-plugin-v0.2.0.zip` from the
 [latest release](https://github.com/Xovium-Tech/gz-battery-plugin/releases/latest)
 and open a terminal in the extracted directory.
 
@@ -141,9 +142,12 @@ pack. Count only cells in series for `cells`.
 | `cells` | `4` | Series cells, integer from 1 to 255 |
 | `capacity_mah` | `5000` | Positive usable capacity in mAh |
 | `initial_soc` | `1` | Initial fraction from 0 to 1. Use `0.5` for half charge |
+| `ocv_curve` | Chemistry default | Optional resting cell voltage samples, described below |
 | `resistance_ohm` | `0.020` | Total series resistance in Ω. Zero disables resistive sag |
 | `cutoff_cell_v` | `3.2` LiPo, `2.8` Li-ion | Loaded voltage threshold per cell. Zero disables this check |
 | `cutoff_delay_s` | `0.5` | Continuous time at or below threshold in simulation seconds |
+| `max_current_a` | `0` | Maximum discharge current for the whole pack in A. Zero disables this check |
+| `overcurrent_delay_s` | `0` | Continuous time above the current limit in simulation seconds. Zero trips immediately |
 | `avionics_w` | `5` | Constant electronics and payload load, including when landed |
 | `motor_efficiency` | `0.80` | Combined motor and ESC efficiency, greater than 0 and at most 1 |
 | `motor_reference_voltage_v` | `0` | Voltage where the motor can reach `maxRotVelocity`. Zero disables speed limiting before cutoff |
@@ -153,6 +157,34 @@ For example, to simulate a 6S 8 Ah Li-ion pack, set `chemistry` to `li_ion`,
 and select the motor reference voltage for that propulsion system. Omit
 `cutoff_cell_v` to use the chemistry default. Adjust the aircraft’s mass and
 inertia in the SDF if the replacement battery is heavier.
+
+### Calibrate the pack
+
+The built-in curves are estimates. To use your own measurements, add an
+`ocv_curve` inside the battery plugin. Each point gives the fraction of charge
+remaining followed by the **resting voltage of one cell**. For a pack voltage
+measurement, divide by the number of cells in series. The plugin applies
+resistive sag separately, so a curve recorded under load would count sag twice.
+
+This example gives 3.70 V per cell at half charge, or 14.8 V for a 4S pack
+at rest. It also disconnects the pack if total draw exceeds 25 A continuously
+for 0.2 seconds. The curve and current limit can be used independently.
+
+```xml
+<ocv_curve>
+  <point>0.00 3.20</point>
+  <point>0.25 3.55</point>
+  <point>0.75 3.85</point>
+  <point>1.00 4.10</point>
+</ocv_curve>
+<max_current_a>25</max_current_a>
+<overcurrent_delay_s>0.2</overcurrent_delay_s>
+```
+
+Provide at least two points. Charge fractions must increase strictly from 0
+to 1. Cell voltages must be positive, no higher than 4.2 V and constant or
+increasing with charge. The plugin interpolates linearly between points.
+`chemistry` still selects the default cutoff voltage and the MAVLink battery type.
 
 ### How drain and cutoff work
 
@@ -172,9 +204,16 @@ charge_Ah = max(0, charge_Ah − I × dt_seconds / 3600)
 The solver uses the high-voltage solution for the requested electrical power.
 A positive reference voltage caps each motor’s speed at
 `maxRotVelocity × min(1, V / reference_voltage)`. Lower commands pass through.
-If the pack cannot supply the requested power, the plugin disconnects
-immediately. A sustained undervoltage also disconnects it. A brief recovery
-above the threshold clears the undervoltage timer.
+If the voltage equation has no real solution, the pack disconnects immediately
+with `overload`. A feasible load can still exceed the configured current rating.
+The overcurrent and undervoltage timers run independently. Returning to or
+below the current limit clears the first timer. Rising above the voltage
+threshold clears the second. The first timer to expire disconnects the pack.
+
+If a timer expires partway through a physics step, discharge stops at that
+instant. For large steps the solver recalculates voltage and current at least
+every 0.1% of pack capacity, holding the requested power constant. Motor
+commands and telemetry can only change on physics steps.
 
 After cutoff the plugin holds the rotor velocity commands at zero on every
 step. Gravity, collisions and control surfaces continue to operate. The pack
@@ -198,7 +237,9 @@ motor efficiency can all change endurance.
 
 ### Telemetry
 
-The plugin publishes at 10 Hz of simulation time and immediately on cutoff.
+The plugin publishes on a 10 Hz simulation clock and immediately on cutoff.
+When a sample falls between physics steps, it publishes on the next step
+without shifting later deadlines. Steps longer than 100 ms skip missed samples.
 For a model named `quad` the topics are
 
 | Topic | Message | Contents |
@@ -207,7 +248,7 @@ For a model named `quad` the topics are
 | `/model/quad/battery/main/cutoff` | `gz.msgs.Boolean` | True while disconnected |
 
 The state header carries simulation time, `cells`, `chemistry` and `cutoff`
-(`none`, `empty`, `undervoltage` or `overload`). A disconnected pack reports
+(`none`, `empty`, `undervoltage`, `overcurrent` or `overload`). A disconnected pack reports
 zero output voltage and current. Remaining charge is preserved after a
 protection trip. Gazebo’s text output can omit zero-valued fields.
 
@@ -250,7 +291,9 @@ run the bridge. Use the actual spawned model name and PX4 `MAV_SYS_ID`.
 Check `listener battery_status` in the PX4 shell. The bridge sends equal
 cell voltages for packs up to 10S and reports zero usable charge after a
 trip. PX4 may initiate a failsafe before cutoff according to its settings.
-Temperature is unknown and uses the MAVLink sentinel `32767`.
+Temperature is unknown and uses the MAVLink sentinel `32767`. Above 327.67 A
+the bridge sends `-1` for unknown current and continues to forward voltage,
+remaining charge and cutoff. The Gazebo topic retains the full current reading.
 
 ## Tests
 
@@ -263,9 +306,10 @@ BUILD_TESTING=ON ./build.sh jetty
 .venv/bin/python -m unittest discover -s tests -p 'test_*.py'
 ```
 
-The tests cover electrical behavior, capacity and load scaling, voltage
-limiting, sustained sag, pause, independent packs, motor shutdown, descent
-and world reset. All three simulator tests load the built library and DART
+The tests cover electrical behavior, measured curve interpolation, capacity
+and load scaling, voltage limiting, timed undervoltage and overcurrent trips,
+telemetry timing, pause, independent packs, motor shutdown, descent and world
+reset. All four simulator tests load the built library and DART
 physics on isolated Gazebo Transport partitions. To repeat the full-charge
 hover and export the short flight comparison shown in the preview, run
 
@@ -277,7 +321,7 @@ BATTERY_TEST_CSV=flight.csv build-jetty/tests/flight_test examples/flight.sdf
 
 ## Limitations
 
-- The voltage curves and efficiency are generic estimates. Calibrate them
+- The default curves and efficiency are generic estimates. Calibrate them
   against measured voltage, current and RPM for your airframe. The model
   omits temperature, cell imbalance, ageing, regeneration and charging.
 - Only stock velocity-controlled motor systems on the same model are detected.

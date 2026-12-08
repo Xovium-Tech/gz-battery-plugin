@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(gz_battery_plugin VERSION 0.1.0 LANGUAGES CXX)
+project(gz_battery_plugin VERSION 0.2.0 LANGUAGES CXX)
 
 include(GNUInstallDirs)
 set(CMAKE_CXX_STANDARD 17)
